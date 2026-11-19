@@ -129,7 +129,7 @@ DataWay address and workspace token from the console's **Integrations > FlowPort
 
 1. **`trace_id`.** The client's trace id is in the wire event, the span continues it, and the finding carries it.
 2. **Client IP + source port**, for traffic without a `traceparent`: the span's `client_address` and
-   `network_peer_port` against the wire event's `client_ip` and `client_port`. In our runs it found the same wire
+   `network_peer_port` (Beacon Python spans name them `net_peer_ip` and `net_peer_port`) against the wire event's `client_ip` and `client_port`. In our runs it found the same wire
    event as the trace id, every time.
 3. **Client IP + path + time** for the device line, which has neither: the nearest device line in time to the span.
 
@@ -137,7 +137,7 @@ In TrueWatch, **name the columns** in the query. With `*`, FlowPorts' OTLP log r
 `trace_id` and `span_id` columns; listing them returned them:
 
 ```
-L::re(`.*`):(time, __docid, source, trace_id, span_id, client_ip, client_port, http_path) { trace_id = '5eeda2000000000000000000000002' } [30m]
+L::re(`.*`):(time, __docid, source, trace_id, span_id, client_ip, client_port, http_path) { trace_id = '5eeda200000000000000000000000002' } [30m]
 ```
 
 The same join runs on the Kafka copy without TrueWatch (`scripts/join-kafka.py` in the lab), and gave the same
