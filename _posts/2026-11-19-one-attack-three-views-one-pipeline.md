@@ -180,7 +180,6 @@ Two more things from the drills:
   documents at-least-once delivery, so a duplicate remains possible when an acknowledgement is lost after a successful
   write; a hard kill did not cause one.
 
-<!-- OWNER REVIEW: tell Sam before publishing -->
 ## Known behaviours (FlowPorts 0.5.6)
 
 - **A socket source can lose data silently under destination back-pressure.** In one drill the broker was killed five
