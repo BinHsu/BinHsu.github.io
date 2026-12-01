@@ -1,0 +1,69 @@
+<!doctype html>
+<!-- tg-claude-watch verify page: Telegram Mini App, no secrets, no tracking, one external script (telegram.org). -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Verify command</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+  body { font-family: -apple-system, sans-serif; margin: 0; padding: 20px; background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #111); }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  pre { font-size: 28px; letter-spacing: 4px; text-align: center; white-space: pre-wrap; word-break: break-word; background: rgba(127,127,127,.15); padding: 12px; border-radius: 8px; font-size: 15px; }
+  #status { margin-top: 16px; font-size: 15px; }
+  button { margin-top: 16px; font-size: 16px; padding: 12px 20px; border-radius: 10px; border: 0; background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
+</style>
+</head>
+<body>
+<h1>Approve a command for the Mac</h1>
+<pre id="cmd"></pre>
+<p>Check this code matches the bot message, then approve.</p>
+<div id="status">Starting...</div>
+<button id="retry" hidden>Try again</button>
+<script>
+(function () {
+  var tg = window.Telegram && window.Telegram.WebApp;
+  var q = new URLSearchParams(location.search);
+  var n = q.get("n") || "", h = q.get("h") || "";
+  var statusEl = document.getElementById("status");
+  document.getElementById("cmd").textContent = h.slice(0, 6).toUpperCase();
+  function say(m) { statusEl.textContent = m; }
+  function done(ok) {
+    var payload = { n: n, h: h, ok: ok };
+    if (ok && tg.initData) payload.i = tg.initData;
+    tg.sendData(JSON.stringify(payload));
+  }
+  function fail(m) { say(m); document.getElementById("retry").hidden = false; }
+
+  function auth() {
+    tg.BiometricManager.authenticate({ reason: "Approve this command" }, function (ok) {
+      if (ok) { say("Verified, sending..."); done(true); } else { fail("Face ID was not accepted."); }
+    });
+  }
+  function start() {
+    var bm = tg.BiometricManager;
+    bm.init(function () {
+      if (!bm.isInited || !bm.isBiometricAvailable) { fail("Biometrics are not available in this Telegram."); return; }
+      if (bm.isAccessGranted) { auth(); return; }
+      bm.requestAccess({ reason: "Approve commands for the Mac" }, function (granted) {
+        if (granted) { auth(); } else { fail("Biometric access was not granted to this bot."); }
+      });
+    });
+  }
+  function run() {
+    document.getElementById("retry").hidden = true;
+    if (!n || !/^[0-9a-f]{64}$/.test(h)) { fail("Bad link. Do not approve."); return; }
+    say("Waiting for Face ID...");
+    start();
+  }
+  if (!tg || !tg.BiometricManager || !tg.sendData) {
+    say("Open this page from the Verify button in Telegram (Bot API 7.2 or newer).");
+    return;
+  }
+  tg.ready();
+  document.getElementById("retry").onclick = run;
+  run();
+})();
+</script>
+</body>
+</html>
