@@ -1,10 +1,10 @@
 <!doctype html>
-<!-- tg-claude-watch verify page: Telegram Mini App, no secrets, no tracking, one external script (telegram.org). -->
-<html lang="en">
+<!-- tiphys tg-verify page (tiphys.tgverify): Telegram Mini App, no secrets, no tracking, one external script (telegram.org). -->
+<html lang="zh-Hant">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Verify command</title>
+<title>手機驗證</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <style>
   body { font-family: -apple-system, sans-serif; margin: 0; padding: 20px; background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #111); }
@@ -15,49 +15,92 @@
 </style>
 </head>
 <body>
-<h1>Approve a command for the Mac</h1>
+<h1 id="title">傳給 Mac 的指令</h1>
 <pre id="cmd"></pre>
-<p>Check this code matches the bot message, then approve.</p>
-<div id="status">Starting...</div>
-<button id="retry" hidden>Try again</button>
+<p>比對碼要和 bot 訊息裡的一樣，再刷臉。</p>
+<p id="phone"></p>
+<div id="status">準備中…</div>
+<button id="retry" hidden>再試一次</button>
 <script>
 (function () {
   var tg = window.Telegram && window.Telegram.WebApp;
   var q = new URLSearchParams(location.search);
-  var n = q.get("n") || "", h = q.get("h") || "";
+  var n = q.get("n") || "", h = q.get("h") || "", sign = q.get("s") === "1";
+  if (sign) document.getElementById("title").textContent = "簽核一張卡片";
   var statusEl = document.getElementById("status");
   document.getElementById("cmd").textContent = h.slice(0, 6).toUpperCase();
   function say(m) { statusEl.textContent = m; }
-  function done(ok) {
-    var payload = { n: n, h: h, ok: ok };
+  function done(ok, more) {
+    var payload = Object.assign({ n: n, h: h, ok: ok }, more || {});
     if (ok && tg.initData) payload.i = tg.initData;
     tg.sendData(JSON.stringify(payload));
   }
   function fail(m) { say(m); document.getElementById("retry").hidden = false; }
 
   function auth() {
-    tg.BiometricManager.authenticate({ reason: "Approve this command" }, function (ok) {
-      if (ok) { say("Verified, sending..."); done(true); } else { fail("Face ID was not accepted."); }
+    tg.BiometricManager.authenticate({ reason: (sign ? "簽核 " : "驗證 ") + h.slice(0, 6).toUpperCase() }, function (ok, saved) {
+      if (!ok) { fail("刷臉沒過。"); return; }
+      if (!sign) { say("已驗證，傳送中…"); done(true); return; }
+      signIt(saved).catch(function (e) { fail("沒有簽成：" + (e && e.message || e)); });
     });
+  }
+
+  // The key (#2605): made on this phone at first use, kept in Telegram's biometric storage for this bot, handed
+  // to this page only after Face ID, and never sent. The Mac knows the public half and trusts it once added there.
+  var EC = { name: "ECDSA", namedCurve: "P-256" };
+  function hex(buf) {
+    return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+  }
+  async function theKey(saved) {
+    var jwk;
+    if (saved) {
+      jwk = JSON.parse(saved);
+    } else {
+      if (tg.BiometricManager.isBiometricTokenSaved) { throw new Error("拿不到手機裡的金鑰"); }
+      var pair = await crypto.subtle.generateKey(EC, true, ["sign", "verify"]);
+      var full = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      jwk = { kty: "EC", crv: "P-256", d: full.d, x: full.x, y: full.y };
+      await new Promise(function (yes, no) {
+        tg.BiometricManager.updateBiometricToken(JSON.stringify(jwk), function (kept) { kept ? yes() : no(new Error("手機沒有存下金鑰")); });
+      });
+    }
+    return {
+      priv: await crypto.subtle.importKey("jwk", jwk, EC, false, ["sign"]),
+      pub: hex(await crypto.subtle.exportKey("raw", await crypto.subtle.importKey(
+        "jwk", { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y }, EC, true, ["verify"])))
+    };
+  }
+  async function signIt(saved) {
+    var key = await theKey(saved);
+    var raw = new Uint8Array(key.pub.match(/../g).map(function (x) { return parseInt(x, 16); }));
+    var print = hex(await crypto.subtle.digest("SHA-256", raw)).slice(0, 16).toUpperCase().match(/..../g).join("-");
+    document.getElementById("phone").textContent = "這支手機的金鑰：" + print;
+    var s = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.priv, new TextEncoder().encode("card-run " + h));
+    if (saved) { say("已簽核，傳送中…"); done(true, { s: hex(s), p: key.pub }); return; }
+    // First use: the page closes when it sends, so let him read the key's number first.
+    say("新的金鑰。記下號碼，再按傳送。");
+    var b = document.getElementById("retry");
+    b.textContent = "傳送"; b.hidden = false;
+    b.onclick = function () { done(true, { s: hex(s), p: key.pub }); };
   }
   function start() {
     var bm = tg.BiometricManager;
     bm.init(function () {
-      if (!bm.isInited || !bm.isBiometricAvailable) { fail("Biometrics are not available in this Telegram."); return; }
+      if (!bm.isInited || !bm.isBiometricAvailable) { fail("這個 Telegram 不能刷臉。"); return; }
       if (bm.isAccessGranted) { auth(); return; }
-      bm.requestAccess({ reason: "Approve commands for the Mac" }, function (granted) {
-        if (granted) { auth(); } else { fail("Biometric access was not granted to this bot."); }
+      bm.requestAccess({ reason: "驗證傳給 Mac 的指令" }, function (granted) {
+        if (granted) { auth(); } else { fail("這個 bot 沒有刷臉的權限。"); }
       });
     });
   }
   function run() {
     document.getElementById("retry").hidden = true;
-    if (!n || !/^[0-9a-f]{64}$/.test(h)) { fail("Bad link. Do not approve."); return; }
-    say("Waiting for Face ID...");
+    if (!n || !/^[0-9a-f]{64}$/.test(h)) { fail("連結不對，不要驗證。"); return; }
+    say("等你刷臉…");
     start();
   }
   if (!tg || !tg.BiometricManager || !tg.sendData) {
-    say("Open this page from the Verify button in Telegram (Bot API 7.2 or newer).");
+    say("請從 Telegram 的驗證按鈕打開這一頁。");
     return;
   }
   tg.ready();
