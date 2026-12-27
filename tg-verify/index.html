@@ -10,6 +10,7 @@
   body { font-family: -apple-system, sans-serif; margin: 0; padding: 20px; background: var(--tg-theme-bg-color, #fff); color: var(--tg-theme-text-color, #111); }
   h1 { font-size: 18px; margin: 0 0 12px; }
   pre { font-size: 28px; letter-spacing: 4px; text-align: center; white-space: pre-wrap; word-break: break-word; background: rgba(127,127,127,.15); padding: 12px; border-radius: 8px; font-size: 15px; }
+  #what { white-space: pre-wrap; word-break: break-word; font: 14px ui-monospace, monospace; }
   #status { margin-top: 16px; font-size: 15px; }
   button { margin-top: 16px; font-size: 16px; padding: 12px 20px; border-radius: 10px; border: 0; background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
 </style>
@@ -18,6 +19,7 @@
 <h1 id="title">傳給 Mac 的指令</h1>
 <pre id="cmd"></pre>
 <p>比對碼要和 bot 訊息裡的一樣，再刷臉。</p>
+<div id="what"></div>
 <p id="phone"></p>
 <div id="status">準備中…</div>
 <button id="retry" hidden>再試一次</button>
@@ -26,7 +28,7 @@
   var tg = window.Telegram && window.Telegram.WebApp;
   var q = new URLSearchParams(location.search);
   var n = q.get("n") || "", h = q.get("h") || "", sign = q.get("s") === "1";
-  if (sign) document.getElementById("title").textContent = "簽核一張卡片";
+  var t = new URLSearchParams(location.hash.slice(1)).get("t") || "";  // the browser sends nothing behind the #
   var statusEl = document.getElementById("status");
   document.getElementById("cmd").textContent = h.slice(0, 6).toUpperCase();
   function say(m) { statusEl.textContent = m; }
@@ -75,13 +77,13 @@
     var raw = new Uint8Array(key.pub.match(/../g).map(function (x) { return parseInt(x, 16); }));
     var print = hex(await crypto.subtle.digest("SHA-256", raw)).slice(0, 16).toUpperCase().match(/..../g).join("-");
     document.getElementById("phone").textContent = "這支手機的金鑰：" + print;
-    var s = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.priv, new TextEncoder().encode("card-run " + h));
-    if (saved) { say("已簽核，傳送中…"); done(true, { s: hex(s), p: key.pub }); return; }
+    var more = { s: hex(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key.priv, new TextEncoder().encode("card-run " + h))), p: key.pub };
+    if (saved) { say("已簽核，傳送中…"); done(true, more); return; }
     // First use: the page closes when it sends, so let him read the key's number first.
     say("新的金鑰。記下號碼，再按傳送。");
     var b = document.getElementById("retry");
     b.textContent = "傳送"; b.hidden = false;
-    b.onclick = function () { done(true, { s: hex(s), p: key.pub }); };
+    b.onclick = function () { done(true, more); };
   }
   function start() {
     var bm = tg.BiometricManager;
@@ -96,8 +98,43 @@
   function run() {
     document.getElementById("retry").hidden = true;
     if (!n || !/^[0-9a-f]{64}$/.test(h)) { fail("連結不對，不要驗證。"); return; }
-    say("等你刷臉…");
-    start();
+    showIt().then(function () { say("等你刷臉…"); start(); },
+                  function (e) { fail("不要驗證：" + (e && e.message || e)); });
+  }
+  // What a line shows as it is: an allowed set, the same as in tiphys.consent, libexec/sealed and the finger helper.
+  var PLAIN = /^(?:[ -~\u00a1-\u00ac\u00ae-\u024f\u0391-\u03c9\u2010-\u2027\u2030-\u203e\u2040-\u205e\u20a0-\u20bf\u3000-\u3029\u3030-\u303e\u3041-\u3096\u309b-\u30ff\u3105-\u312f\u31c0-\u31e3\u3200-\u327d\u327f-\u9fff\uac00-\ud7a3\uf900-\ufa2d\ufa30-\ufaff\ufe30-\ufe6b\uff01-\uff5e\uffe0-\uffe6\u{20000}-\u{3134f}\u2100-\u27bf\u2900-\u2bff\u{1f000}-\u{1faff}]|(?<=[\u2100-\u27bf\u2900-\u2bff\u{1f000}-\u{1faff}])\ufe0f|(?<=[\u2100-\u27bf\u2900-\u2bff\u{1f000}-\u{1faff}\ufe0f])\u200d(?=[\u2100-\u27bf\u2900-\u2bff\u{1f000}-\u{1faff}]))*$/u;
+  var WORDS = 2000, SHOWN = 2800;  // TEXT_MAX and SHOWN_MAX of tiphys.consent; tests/test-sealed compares
+  function lines(text, most) {
+    var all = text.split("\n");
+    if (all.length > most || Array.from(text).length > SHOWN || !all.every(function (x) { return PLAIN.test(x); })) {
+      throw new Error("it cannot be shown as it is");
+    }
+    return all;
+  }
+  // Words 2 are one form only: nine lines of the approval that is signed, then his words behind bars.
+  function approvalForm(p) {
+    var ref = p[7] + "." + p[8], all = lines(p[6], 33), heads = ["approval " + ref + ", class ", "what     ", "target   ", "steps    ",
+      "runner   ", "ceiling  ", "until    ", "content  " + p[9].slice(0, 16), "in full  card-run show " + ref];
+    if (Array.from(all.slice(9).map(function (x) { return x.slice(2); }).join("\n")).length > WORDS) { throw new Error("his words are too long"); }
+    if (p[9].length !== 64 || all.length < 10 || all[7] !== heads[7] || all[8] !== heads[8] || !all.every(function (x, i) {
+      var head = i < 9 ? heads[i] : "| ", rest = x.slice(head.length);
+      return x.startsWith(head) && !/[ \u3000]{3}/.test(rest) && (i > 8 || i === 3 || Array.from(rest).length <= 200);
+    })) { throw new Error("it is not the text of the approval"); }
+  }
+  // What he signs. Shown only when its hash is h, so nothing else can stand here; without it nothing is signed.
+  async function showIt() {
+    if (!sign) { return; }
+    if (!t) { throw new Error("no text came with it"); }
+    var raw = Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), function (c) { return c.charCodeAt(0); });
+    if (hex(await crypto.subtle.digest("SHA-256", raw)) !== h) { throw new Error("another text"); }
+    var text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(raw), parts = JSON.parse(text);
+    var bound = parts.length === 10 && parts[0] === "card-run words 2";
+    if (!(bound || (parts.length === 7 && parts[0] === "card-run words 1")) || JSON.stringify(parts) !== text || parts[4] !== "phone" ||
+        !parts.every(function (x) { return typeof x === "string"; })) { throw new Error("another form"); }
+    var age = Date.now() / 1000 - Number(parts[2]);
+    if (!(age > -120 && age < 600)) { throw new Error("it is not of now"); }
+    if (bound) { approvalForm(parts); } else if (lines(parts[6], 60) && Array.from(parts[6]).length > WORDS) { throw new Error("the words are too long"); }
+    document.getElementById("what").textContent = bound ? parts[6] : "Your words alone. They name no single approval:\n\n" + parts[6];
   }
   if (!tg || !tg.BiometricManager || !tg.sendData) {
     say("請從 Telegram 的驗證按鈕打開這一頁。");
