@@ -11,6 +11,7 @@
   h1 { font-size: 18px; margin: 0 0 12px; }
   pre { font-size: 28px; letter-spacing: 4px; text-align: center; white-space: pre-wrap; word-break: break-word; background: rgba(127,127,127,.15); padding: 12px; border-radius: 8px; font-size: 15px; }
   #what { white-space: pre-wrap; word-break: break-word; font: 14px ui-monospace, monospace; }
+  #note { margin: 16px 0 0; font-size: 15px; font-weight: 600; }
   #status { margin-top: 16px; font-size: 15px; }
   button { margin-top: 16px; font-size: 16px; padding: 12px 20px; border-radius: 10px; border: 0; background: var(--tg-theme-button-color, #2481cc); color: var(--tg-theme-button-text-color, #fff); }
 </style>
@@ -20,6 +21,8 @@
 <pre id="cmd"></pre>
 <p>比對碼要和 bot 訊息裡的一樣，再刷臉。</p>
 <div id="what"></div>
+<p id="note"></p>
+<button id="go" hidden>看過了，刷臉</button>
 <p id="phone"></p>
 <div id="status">準備中…</div>
 <button id="retry" hidden>再試一次</button>
@@ -31,6 +34,7 @@
   var t = new URLSearchParams(location.hash.slice(1)).get("t") || "";  // the browser sends nothing behind the #
   var statusEl = document.getElementById("status");
   document.getElementById("cmd").textContent = h.slice(0, 6).toUpperCase();
+  var go = document.getElementById("go"), note = document.getElementById("note");
   function say(m) { statusEl.textContent = m; }
   function done(ok, more) {
     var payload = Object.assign({ n: n, h: h, ok: ok }, more || {});
@@ -96,10 +100,17 @@
     });
   }
   function run() {
+    go.hidden = true;
     document.getElementById("retry").hidden = true;
     if (!n || !/^[0-9a-f]{64}$/.test(h)) { fail("連結不對，不要驗證。"); return; }
-    showIt().then(function () { say("等你刷臉…"); start(); },
-                  function (e) { fail("不要驗證：" + (e && e.message || e)); });
+    showIt().then(function () { say("看完再按「看過了，刷臉」。"); go.hidden = false; }, refuse);
+  }
+  function refuse(e) { fail("不要驗證：" + (e && e.message || e)); }
+  // Face ID starts here and nowhere else (#2918): he read the text above and pressed. It is checked once more, for its age too.
+  function read() {
+    if (go.hidden) { return; }
+    go.hidden = true;
+    showIt().then(function () { say("等你刷臉…"); start(); }, refuse);
   }
   // What a line shows as it is: an allowed set, the same as in tiphys.consent, libexec/sealed and the finger helper.
   var PLAIN = /^(?:[ -~\u00a1-\u00ac\u00ae-\u024f\u0391-\u03c9\u2010-\u2027\u2030-\u203e\u2040-\u205e\u20a0-\u20bf\u3000-\u3029\u3030-\u303e\u3041-\u3096\u309b-\u30ff\u3105-\u312f\u31c0-\u31e3\u3200-\u327d\u327f-\u9fff\uac00-\ud7a3\uf900-\ufa2d\ufa30-\ufaff\ufe30-\ufe6b\uff01-\uff5e\uffe0-\uffe6\u{20000}-\u{3134f}\u2100-\u27bf\u2900-\u2bff\u{1f000}-\u{1faff}]|(?<=[\u2100-\u27bf\u2900-\u2bff\u{1f000}-\u{1faff}])\ufe0f|(?<=[\u2100-\u27bf\u2900-\u2bff\u{1f000}-\u{1faff}\ufe0f])\u200d(?=[\u2100-\u27bf\u2900-\u2bff\u{1f000}-\u{1faff}]))*$/u;
@@ -123,7 +134,7 @@
   }
   // What he signs. Shown only when its hash is h, so nothing else can stand here; without it nothing is signed.
   async function showIt() {
-    if (!sign) { return; }
+    if (!sign) { note.textContent = "這次沒有帶內容來，這一頁顯示不出來。請和 bot 訊息對過比對碼再按。這只是驗證，不是簽名。"; return; }
     if (!t) { throw new Error("no text came with it"); }
     var raw = Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), function (c) { return c.charCodeAt(0); });
     if (hex(await crypto.subtle.digest("SHA-256", raw)) !== h) { throw new Error("another text"); }
@@ -135,6 +146,7 @@
     if (!(age > -120 && age < 600)) { throw new Error("it is not of now"); }
     if (bound) { approvalForm(parts); } else if (lines(parts[6], 60) && Array.from(parts[6]).length > WORDS) { throw new Error("the words are too long"); }
     document.getElementById("what").textContent = bound ? parts[6] : "Your words alone. They name no single approval:\n\n" + parts[6];
+    note.textContent = bound ? "" : "這些話沒有對上任何一張簽條，你簽的只是這些話本身。";
   }
   if (!tg || !tg.BiometricManager || !tg.sendData) {
     say("請從 Telegram 的驗證按鈕打開這一頁。");
@@ -142,6 +154,7 @@
   }
   tg.ready();
   document.getElementById("retry").onclick = run;
+  go.onclick = read;
   run();
 })();
 </script>
